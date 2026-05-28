@@ -23,7 +23,7 @@ provider "vault" {
 # LEAKY SECRET: Fetched conventionally.
 data "vault_kv_secret_v2" "web_api" {
   mount = "kv"
-  name  = "premier_web_api"
+  name  = "${var.customer_name}_web_api"
 }
 
 # # LEAKY SECRET: Fetched conventionally.
@@ -35,7 +35,7 @@ data "vault_kv_secret_v2" "web_api" {
 # SECURE SECRET: Fetched ephemerally. 
 ephemeral "vault_kv_secret_v2" "backend_api" {
   mount = "kv"
-  name  = "premier_backend_api"
+  name  = "${var.customer_name}_backend_api"
 }
 
 # Create an EC2 Instance

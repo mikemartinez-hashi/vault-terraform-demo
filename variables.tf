@@ -28,6 +28,11 @@ variable "key_name" {
   default     = "linux-demo-kp"
 }
 
+variable "customer_name" {
+  #type = map(string)
+  type = string
+}
+
 variable "server" {
   #type = map(string)
   type    = string

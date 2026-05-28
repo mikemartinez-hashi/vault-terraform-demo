@@ -1,6 +1,4 @@
-path "kv/data/premier_backend_api" {
+path "kv/data/*" {
   capabilities = ["read"]
 }
-path "kv/data/premier_web_api" {
-  capabilities = ["read"]
-}
+

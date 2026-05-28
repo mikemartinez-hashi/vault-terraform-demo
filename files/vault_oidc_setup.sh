@@ -17,10 +17,7 @@ vault write auth/jwt/config \
 
 echo "Creating the access policy for the exact secret paths..."
 cat <<EOF > tfc-kv-policy.hcl
-path "kv/data/premier_backend_api" {
-  capabilities = ["read"]
-}
-path "kv/data/premier_web_api" {
+path "kv/data/*" {
   capabilities = ["read"]
 }
 EOF
