@@ -1,51 +1,136 @@
-# Vault + Terraform: Ephemeral Secrets & State Leakage Demo
+# Vault + Terraform: Multi-Demo Deployment
 
 ## Overview
 
-This repository demonstrates a modern integration between **HCP Vault** and **HCP Terraform**, specifically addressing one of the most critical security pain points in Infrastructure as Code: **Secrets Leaking into the Terraform State File**.
-
-# Tree
-```bash
-vault-tf-demo/
-├── files
-│   ├── role.json
-│   ├── tfc-kv-policy.hcl
-│   └── vault_oidc_setup.sh
-├── main.tf
-├── outputs.tf
-├── README.md
-├── user_data.sh
-└── variables.tf
+This workspace hosts multiple HashiCorp Vault demo use cases in a **single HCP Terraform deployment**. A single workspace variable — `use_case` — controls which demo deploys during each run.
 
 ```
+use_case = "ephemeral-secrets"   →  KV / Ephemeral Secrets demo  (default)
+use_case = "ssh-ca"              →  Vault SSH Certificate Authority demo
+use_case = "all"                 →  both demos in one apply
+```
 
-By provisioning an AWS EC2 instance and injecting API keys into the instance's user data, this demo compares two distinct methods of fetching Vault secrets:
+Change `use_case` in the HCP TF workspace variables, trigger a run, and the correct infrastructure appears. No code changes, no branching.
 
-1. **Legacy (`data "vault_kv_secret_v2"`)** - Will fetch the `premier_web_api` key and intentionally leak it into the Terraform JSON state file in plain text, demonstrating the standard operational hazard.
-2. **Modern (`ephemeral "vault_kv_secret_v2"`)** - Available in Terraform v1.10+, this block fetches the `premier_backend_api` key perfectly memory-scoped. It injects the value securely without ever writing it to the Terraform state file.
+---
+
+## Use Cases
+
+### 1. Ephemeral Secrets & State Leakage (`ephemeral-secrets`)
+
+Demonstrates the critical difference between fetching Vault secrets the legacy way vs. the modern ephemeral way:
+
+1. **Legacy (`data "vault_kv_secret_v2"`)** — fetches `web_api` key and intentionally leaks it into Terraform JSON state in plain text.
+2. **Modern (`ephemeral "vault_kv_secret_v2"`)** — fetches `backend_api` key memory-scoped; never written to state (requires Terraform ≥ 1.10).
+
+**What deploys**: Vault KV secrets + AWS EC2 web server with rendered HTML output.
+
+### 2. SSH Certificate Authority (`ssh-ca`)
+
+Proves Vault as a centralized SSH CA for field device access — centralized credential lineage with immediate revocation, zero changes to the target device.
+
+**What deploys**: Vault SSH secrets engine + EC2 target instance (Amazon Linux 2023) pre-configured to trust the Vault CA + scoped demo operator token.
+
+**5-step live demo**: configure CA → issue cert → connect via cert → revoke CA → connection denied → show audit log.
+
+---
+
+## File Structure
+
+```
+vault-terraform-demo/
+├── main.tf              ← Providers, ephemeral-secrets EC2 + SG (gated)
+├── vault.tf             ← Ephemeral-secrets KV resources (gated)
+├── ssh-ca.tf            ← SSH CA all resources (gated)
+├── locals.tf            ← use_case → run_ephemeral / run_ssh_ca booleans
+├── variables.tf         ← All variables (use_case selector + per-demo vars)
+├── outputs.tf           ← Conditional outputs (null when use case inactive)
+├── user_data.sh         ← EC2 bootstrap for ephemeral-secrets demo
+├── templates/
+│   └── cloud-init.sh.tpl ← EC2 bootstrap for SSH CA target (injects CA key)
+├── scripts/
+│   ├── issue-and-connect.sh  ← SSH CA demo step 2
+│   ├── revoke-and-test.sh    ← SSH CA demo step 3
+│   └── teardown.sh
+└── files/
+    ├── tfc-kv-policy.hcl     ← Vault OIDC policy (covers both use cases)
+    ├── vault_oidc_setup.sh   ← Bootstrap script for OIDC auth
+    └── role.json             ← JWT role definition
+```
+
+---
 
 ## Prerequisites
-- HCP Terraform configured mapping to this directory via VCS workflow.
-- HCP Vault Cluster with KV engine enabled (Default: `admin/kv`).
-- Terraform version `1.10` or higher to support the `ephemeral` block.
 
-## Setup Instructions
+- HCP Terraform configured with a VCS-driven or CLI-driven workflow on this directory.
+- HCP Vault Cluster with:
+  - KV engine enabled at `admin/kv` (for ephemeral-secrets)
+  - JWT auth configured via `vault_oidc_setup.sh` (one-time setup)
+- Terraform version `>= 1.10` (required for `ephemeral` block).
 
-### 1. Vault Authentication (Recommended OIDC Method)
-To avoid hardcoding tokens, this demo uses OIDC / JWT authentication so HCP Terraform can mathematically prove its identity to HCP Vault. 
+---
+
+## Setup
+
+### 1. Vault OIDC Authentication (one-time)
+
 Run the bootstrap script locally while authenticated to your Vault cluster:
+
 ```bash
-./vault_oidc_setup.sh
+./files/vault_oidc_setup.sh
 ```
 
-### 2. Configure HCP Terraform Workspace
-Add the following Workspace Environment variables to HCP Terraform:
-- `TFC_VAULT_PROVIDER_AUTH` = `true` 
-- `TFC_VAULT_ADDR` = `https://<YOUR_VAULT_URL>`
-- `TFC_VAULT_NAMESPACE` = `admin`
-- `TFC_VAULT_RUN_ROLE` = `tfc-kv-demo`
+This writes the `tfc-kv-policy` (covering both use cases) and creates the `tfc-kv-demo` JWT role.
 
-### 3. Deploy
-Trigger a standard Terraform run from HCP Terraform. 
-- Expand your **State** file in the UI to manually verify `premier_backend_api` does **not** appear anywhere within the JSON.
-- Visit the deployed EC2 public IP to observe the rendered HTML output immediately showcasing both secrets injected successfully on boot!
+### 2. HCP Terraform Workspace Environment Variables
+
+| Variable | Value | Notes |
+|---|---|---|
+| `TFC_VAULT_PROVIDER_AUTH` | `true` | Enables OIDC auth |
+| `TFC_VAULT_ADDR` | `https://<your-vault-url>:8200` | HCP Vault public address |
+| `TFC_VAULT_NAMESPACE` | `admin` | |
+| `TFC_VAULT_RUN_ROLE` | `tfc-kv-demo` | JWT role created by setup script |
+| `AWS_ACCESS_KEY_ID` | `AKIA...` | AWS credentials |
+| `AWS_SECRET_ACCESS_KEY` | `...` | Mark **Sensitive** |
+
+### 3. HCP Terraform Workspace Terraform Variables
+
+| Variable | Required For | Value |
+|---|---|---|
+| `use_case` | always | `ephemeral-secrets` \| `ssh-ca` \| `all` |
+| `region` | always | e.g. `us-east-1` |
+| `environment` | ephemeral-secrets | e.g. `demo` |
+| `customer_name` | ephemeral-secrets | e.g. `premier` |
+| `operator_ip` | ssh-ca | Your public IP — `curl -s https://checkip.amazonaws.com` |
+
+### 4. Deploy
+
+Trigger a standard Terraform run from HCP Terraform.
+
+---
+
+## SSH CA Demo — Running the Scripts
+
+After `terraform apply` with `use_case = "ssh-ca"`:
+
+```bash
+# Export environment variables for the demo scripts
+eval "$(terraform output -raw ssh_ca_export_env)"
+
+# Step 2 — Issue a cert and connect
+./scripts/issue-and-connect.sh
+
+# Step 3 — Revoke and verify denial
+./scripts/revoke-and-test.sh
+
+# Teardown
+./scripts/teardown.sh
+```
+
+---
+
+## Verification Tips
+
+**Ephemeral secrets**: Expand the **State** file in HCP TF UI after apply — `backend_api_key` should **not** appear anywhere in the JSON.
+
+**SSH CA**: After `issue-and-connect.sh`, run `ssh-keygen -L -f ~/.ssh/demo_key-cert.pub` — the `Signing CA` field will show Vault's CA fingerprint, proving the cert was Vault-issued.

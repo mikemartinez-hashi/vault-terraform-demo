@@ -15,21 +15,17 @@ vault write auth/jwt/config \
     oidc_discovery_url="https://app.terraform.io" \
     bound_issuer="https://app.terraform.io"
 
-echo "Creating the access policy for the exact secret paths..."
-cat <<EOF > tfc-kv-policy.hcl
-path "kv/data/*" {
-  capabilities = ["read"]
-}
-EOF
-
-vault policy write tfc-kv-policy tfc-kv-policy.hcl
-rm tfc-kv-policy.hcl
+echo "Writing the access policy for both demo use cases..."
+# Policy file covers both ephemeral-secrets and ssh-ca use cases.
+# See files/tfc-kv-policy.hcl for full path list.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+vault policy write tfc-kv-policy "${SCRIPT_DIR}/tfc-kv-policy.hcl"
 
 echo "Creating the TFC OIDC role constraint..."
-# Note: In a real environment, you would restrict `bound_claims` to your specific org and project
+# Note: In a real environment, restrict bound_claims to your specific org/project:
 # e.g.: {"sub": "organization:my-org:project:my-project:workspace:*:run_phase:*"}
 
-cat <<EOF > role.json
+cat > /tmp/tfc-role.json <<EOF
 {
   "role_type": "jwt",
   "bound_audiences": ["vault.workload.identity"],
@@ -43,7 +39,14 @@ cat <<EOF > role.json
 }
 EOF
 
-vault write auth/jwt/role/tfc-kv-demo @role.json
-rm role.json
+vault write auth/jwt/role/tfc-kv-demo @/tmp/tfc-role.json
+rm /tmp/tfc-role.json
 
-echo "Setup Complete! Vault is now configured natively for HCP Terraform dynamic auth."
+echo "Setup Complete! Vault is now configured for HCP Terraform dynamic auth."
+echo ""
+echo "HCP TF workspace env vars to set:"
+echo "  TFC_VAULT_PROVIDER_AUTH = true"
+echo "  TFC_VAULT_ADDR          = ${VAULT_ADDR}"
+echo "  TFC_VAULT_NAMESPACE     = ${VAULT_NAMESPACE}"
+echo "  TFC_VAULT_RUN_ROLE      = tfc-kv-demo"
+

@@ -1,3 +1,10 @@
+# =============================================================================
+# vault.tf — Ephemeral Secrets Demo: Vault KV Resources
+# These resources always run (no count) because the ephemeral block in main.tf
+# cannot be count-gated and needs the KV path to always exist in Vault.
+# The EC2 instance and data source reads are still gated by run_ephemeral.
+# =============================================================================
+
 resource "vault_kv_secret_v2" "web_api" {
   mount               = "kv"
   name                = "${var.customer_name}_web_api"
