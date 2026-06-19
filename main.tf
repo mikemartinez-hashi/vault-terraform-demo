@@ -46,22 +46,19 @@ provider "vault" {
 # =============================================================================
 
 # LEAKY SECRET: Fetched conventionally — will appear in Terraform state.
-# depends_on ensures Vault has written the secret before this data source reads it.
+# Secrets are pre-seeded via files/seed-kv-secrets.sh before the Terraform run.
 data "vault_kv_secret_v2" "web_api" {
-  count      = local.run_ephemeral ? 1 : 0
-  mount      = "kv"
-  name       = "${var.customer_name}_web_api"
-  depends_on = [vault_kv_secret_v2.web_api]
+  count = local.run_ephemeral ? 1 : 0
+  mount = "kv"
+  name  = "${var.customer_name}_web_api"
 }
 
 # SECURE SECRET: Fetched ephemerally — never written to Terraform state.
-# NOTE: ephemeral resources do NOT support count. This block is always declared.
-# The KV secrets are always seeded (no count in vault.tf) so the path always exists.
-# depends_on ensures ordering: resource creates first, then this block reads.
+# NOTE: ephemeral resources open at PLAN time, before any apply. They cannot
+# be deferred via depends_on. Secrets must pre-exist in Vault — see seed-kv-secrets.sh.
 ephemeral "vault_kv_secret_v2" "backend_api" {
-  mount      = "kv"
-  name       = "${var.customer_name}_backend_api"
-  depends_on = [vault_kv_secret_v2.backend_api]
+  mount = "kv"
+  name  = "${var.customer_name}_backend_api"
 }
 
 # =============================================================================
@@ -69,7 +66,6 @@ ephemeral "vault_kv_secret_v2" "backend_api" {
 # =============================================================================
 
 # Ubuntu 24.04 AMI (ephemeral-secrets demo web server)
-# Gated to empty set when not needed to avoid querying an account-specific AMI.
 data "aws_ami" "hc-base-ubuntu-2404" {
   for_each    = local.run_ephemeral ? toset(["amd64", "arm64"]) : toset([])
   most_recent = true

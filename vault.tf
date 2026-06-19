@@ -2,28 +2,20 @@
 # vault.tf — All Vault Resources for Both Demo Use Cases
 # =============================================================================
 
-# ── Ephemeral Secrets Demo: KV Seeding ───────────────────────────────────────
-# No count — always run. The ephemeral block in main.tf cannot be count-gated
-# and needs the KV paths to always exist in Vault.
-# The data source read and EC2 injection are still gated by run_ephemeral.
-
-resource "vault_kv_secret_v2" "web_api" {
-  mount               = "kv"
-  name                = "${var.customer_name}_web_api"
-  delete_all_versions = true
-  data_json = jsonencode({
-    web_api_key = "dummy_web_api_key_for_${var.customer_name}"
-  })
-}
-
-resource "vault_kv_secret_v2" "backend_api" {
-  mount               = "kv"
-  name                = "${var.customer_name}_backend_api"
-  delete_all_versions = true
-  data_json = jsonencode({
-    backend_api_key = "dummy_backend_api_key_for_${var.customer_name}"
-  })
-}
+# ── Ephemeral Secrets Demo: KV Secret Pre-requisite ──────────────────────────
+# The web_api and backend_api KV secrets are NOT managed by Terraform.
+#
+# Why: Terraform ephemeral resources open during the PLAN phase — before any
+# resource apply happens. There is no way to defer their open via depends_on.
+# If Terraform created the secret AND read it ephemerally in the same run,
+# the ephemeral block would always fire before the secret exists.
+#
+# Solution: Pre-create the secrets in Vault once before the first Terraform run.
+# Run: ./files/seed-kv-secrets.sh <customer_name>
+#
+# On all subsequent runs the secrets already exist and both the data source
+# read (leaky → appears in state) and the ephemeral read (secure → no state)
+# work correctly.
 
 # =============================================================================
 # SSH CA Demo: Vault Resources
