@@ -50,7 +50,8 @@ data "vault_kv_secret_v2" "web_api" {
 # NOTE: ephemeral resources do NOT support count. This block is always declared.
 # The KV secrets are always seeded (no count in vault.tf) so the path always
 # exists — the value is only injected into the EC2 instance when run_ephemeral=true.
-# depends_on ensures ordering: resource creates first, then this block reads.
+# namespace must be set explicitly: ephemeral resources open their own client
+# lifecycle and do not always inherit TFC_VAULT_NAMESPACE from the provider config.
 ephemeral "vault_kv_secret_v2" "backend_api" {
   mount      = "kv"
   name       = "${var.customer_name}_backend_api"

@@ -21,6 +21,12 @@ variable "use_case" {
 # Existing Variables — Ephemeral Secrets Demo
 # =============================================================================
 
+variable "vault_namespace" {
+  type        = string
+  description = "Vault namespace. Must be set explicitly on ephemeral resources — they don't always inherit TFC_VAULT_NAMESPACE from the provider config. HCP Vault Dedicated default is 'admin'."
+  default     = "admin"
+}
+
 variable "region" {
   type        = string
   description = "AWS Region"
