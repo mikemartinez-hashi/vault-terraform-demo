@@ -1,3 +1,12 @@
+# =============================================================================
+# main.tf — Providers + AWS Infrastructure (both demo use cases)
+#
+# File layout:
+#   main.tf   → providers, data sources, networking, single unified EC2 instance
+#   vault.tf  → ALL Vault resources (KV secrets + SSH CA engine + key pair)
+#   locals.tf → use-case booleans + pre-computed EC2 config
+# =============================================================================
+
 terraform {
   required_providers {
     aws = {
@@ -33,8 +42,7 @@ provider "vault" {
 }
 
 # =============================================================================
-# Ephemeral Secrets Demo Resources
-# Active when: use_case = "ephemeral-secrets" or "all"
+# Vault Data Sources — Ephemeral Secrets Demo
 # =============================================================================
 
 # LEAKY SECRET: Fetched conventionally — will appear in Terraform state.
@@ -48,17 +56,20 @@ data "vault_kv_secret_v2" "web_api" {
 
 # SECURE SECRET: Fetched ephemerally — never written to Terraform state.
 # NOTE: ephemeral resources do NOT support count. This block is always declared.
-# The KV secrets are always seeded (no count in vault.tf) so the path always
-# exists — the value is only injected into the EC2 instance when run_ephemeral=true.
-# namespace must be set explicitly: ephemeral resources open their own client
-# lifecycle and do not always inherit TFC_VAULT_NAMESPACE from the provider config.
+# The KV secrets are always seeded (no count in vault.tf) so the path always exists.
+# depends_on ensures ordering: resource creates first, then this block reads.
 ephemeral "vault_kv_secret_v2" "backend_api" {
   mount      = "kv"
   name       = "${var.customer_name}_backend_api"
   depends_on = [vault_kv_secret_v2.backend_api]
 }
 
-# Get AMI ID — gated to empty set when not running the ephemeral demo
+# =============================================================================
+# AWS Data Sources — used by both demos
+# =============================================================================
+
+# Ubuntu 24.04 AMI (ephemeral-secrets demo web server)
+# Gated to empty set when not needed to avoid querying an account-specific AMI.
 data "aws_ami" "hc-base-ubuntu-2404" {
   for_each    = local.run_ephemeral ? toset(["amd64", "arm64"]) : toset([])
   most_recent = true
@@ -74,23 +85,60 @@ data "aws_ami" "hc-base-ubuntu-2404" {
   }
 }
 
-# Create a Security Group to allow SSH and HTTP traffic
+# Amazon Linux 2023 AMI (SSH CA demo target — always fetch, ungated read)
+data "aws_ami" "amazon_linux_2023" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-*-x86_64"]
+  }
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+  filter {
+    name   = "state"
+    values = ["available"]
+  }
+}
+
+# Default VPC + subnets (used by both security groups and the unified instance)
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+}
+
+# =============================================================================
+# Security Groups
+# =============================================================================
+
+# Ephemeral Secrets Demo — allows HTTP/HTTPS from anywhere
 resource "aws_security_group" "allow_ssh_and_http" {
-  count = local.run_ephemeral ? 1 : 0
-  name  = "allow_ssh_and_http-${var.environment}"
+  count       = local.run_ephemeral ? 1 : 0
+  name        = "allow_ssh_and_http-${var.environment}"
+  description = "Allows HTTP/HTTPS traffic — Vault Ephemeral Secrets Demo"
+  vpc_id      = data.aws_vpc.default.id
 
   ingress {
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"] # Allow HTTPS from anywhere (demo only — restrict in production)
+    cidr_blocks = ["0.0.0.0/0"] # Demo only — restrict in production
   }
 
   ingress {
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"] # Allow HTTP from anywhere (demo only — restrict in production)
+    cidr_blocks = ["0.0.0.0/0"] # Demo only — restrict in production
   }
 
   egress {
@@ -101,29 +149,70 @@ resource "aws_security_group" "allow_ssh_and_http" {
   }
 }
 
-# Create an EC2 Instance
-resource "aws_instance" "web_server" {
-  count         = local.run_ephemeral ? 1 : 0
-  ami           = data.aws_ami.hc-base-ubuntu-2404["amd64"].id
-  instance_type = var.instance_type
+# SSH CA Demo — SSH access scoped to demo operator IP only
+resource "aws_security_group" "demo_target" {
+  count       = local.run_ssh_ca ? 1 : 0
+  name        = "vault-ssh-ca-demo-target"
+  description = "SSH from demo operator IP only — Vault SSH CA Demo"
+  vpc_id      = data.aws_vpc.default.id
 
-  key_name = var.key_name
-  security_groups = [
-    aws_security_group.allow_ssh_and_http[0].name
-  ]
-
-  tags = {
-    Name        = "${var.server}-${var.environment}"
-    Type        = var.demo
-    Environment = var.environment
-    Owner       = var.owner
+  ingress {
+    description = "SSH from demo operator"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["${var.operator_ip}/32"]
   }
 
-  user_data = templatefile("${path.module}/user_data.sh", {
-    environment    = var.environment
-    region         = var.region
-    instance_type  = var.instance_type
-    web_api_secret = data.vault_kv_secret_v2.web_api[0].data["web_api_key"]
+  egress {
+    description = "Allow all outbound"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(var.ssh_ca_tags, {
+    Name = "vault-ssh-ca-demo-target-sg"
   })
 }
 
+# =============================================================================
+# Unified Demo EC2 Instance
+# One instance serves both use cases — config comes from locals.tf.
+# SSH CA takes priority when use_case = "all".
+# =============================================================================
+
+resource "aws_instance" "web_server" {
+  count = (local.run_ephemeral || local.run_ssh_ca) ? 1 : 0
+
+  ami           = local.instance_ami
+  instance_type = var.instance_type
+  key_name      = local.instance_key_name
+
+  # vpc_security_group_ids works for both the web SG and the SSH CA SG
+  vpc_security_group_ids      = compact([local.instance_sg_id])
+  subnet_id                   = tolist(data.aws_subnets.default.ids)[0]
+  associate_public_ip_address = true
+
+  user_data                   = local.instance_user_data
+  user_data_replace_on_change = true
+
+  root_block_device {
+    volume_type           = "gp3"
+    volume_size           = 8
+    delete_on_termination = true
+    encrypted             = true
+  }
+
+  metadata_options {
+    http_tokens                 = "required" # IMDSv2 only
+    http_put_response_hop_limit = 1
+    http_endpoint               = "enabled"
+  }
+
+  tags = local.instance_tags
+
+  # Ensures the Vault CA is ready before cloud-init embeds its public key
+  depends_on = [vault_ssh_secret_backend_ca.demo_ca]
+}

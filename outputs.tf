@@ -29,7 +29,7 @@ output "ssh_ca_public_key" {
 
 output "ssh_ca_target_ip" {
   description = "Public IP of the SSH CA demo target instance."
-  value       = local.run_ssh_ca ? aws_instance.demo_target[0].public_ip : null
+  value       = local.run_ssh_ca ? aws_instance.web_server[0].public_ip : null
 }
 
 output "ssh_ca_sign_endpoint" {

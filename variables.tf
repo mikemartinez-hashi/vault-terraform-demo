@@ -40,17 +40,6 @@ variable "instance_type" {
   # default     = "t3.micro"
 }
 
-# variable "ami" {
-#   type        = string
-#   description = "AMI for EC2 Instance"
-# }
-
-# variable "allow_sg" {
-#   type        = string
-#   description = "AMI for EC2 Instance"
-#   default     = "sg-001c64f56592ce4ee"
-# }
-
 variable "key_name" {
   type        = string
   description = "The name of the existing key pair for SSH access"
