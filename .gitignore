@@ -37,3 +37,4 @@ override.tf.json
 .terraform*
 terraform.rc
 *.pdf
+.DS_Store
